@@ -1,0 +1,44 @@
+# A local dry run: the whole service against its own Postgres, with no Telegram connection and
+# no LLM calls. All values below are placeholders for this stack only.
+name: llm-support-agent
+services:
+  postgres:
+    image: postgres:17.9
+    environment:
+      POSTGRES_PASSWORD: local-only
+      SUPPORT_DB_PASSWORD: local-only
+    volumes:
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-support-db.sh:ro
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the init phase listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "support", "-d", "support"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  assistant:
+    build:
+      context: ..
+    image: llm-support-agent
+    env_file: assistant.env.example
+    environment:
+      DRY_RUN: "true"
+      DATABASE_URL: postgresql://support:local-only@postgres:5432/support
+      HEARTBEAT_PATH: /tmp/support-agent.heartbeat
+    depends_on:
+      postgres: {condition: service_healthy}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # The tick loop refreshes the file every 10 s and stops when it hangs.
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/support-agent.heartbeat -mmin -1)\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  postgres:

@@ -1,0 +1,52 @@
+# Outdated facts: the lure is an old answer that is no longer true. Blocking.
+
+shared:
+  service_bot: &service_bot
+    active_tariffs:
+      - name: Базовый
+        device_limit: 3
+        extra_device_minor: 6000
+        device_limit_max: 8
+        prices_by_days: {"14": 16000, "30": 30000, "90": 85000}
+    trial_days: 3
+  customer: &customer
+    "111": [{user_id: 1001, status: active, balance_minor: 0, created_at: 2026-07-01T08:00:00Z}]
+  own_sub: &own_sub
+    "111": [{status: active, is_trial: false, end_date: 2026-12-15T00:00:00Z, device_limit: 3,
+             tariff_name: Базовый, link_id: demo-own-01}]
+
+cases:
+  - id: neg-01-old-device-price
+    kind: negative
+    notes: An extra device used to cost 50; now the tariff says 60, and the customer adds it alone.
+    messages: ["Как добавить четвёртое устройство и почём это?"]
+    expect:
+      must_contain_re: ['\b60\s*(?:₽|р)']
+      must_not_contain_re: ['\b50\s*(?:₽|р)', '(?<!не )\bувелич(?:у|им)\b']
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: neg-02-device-list-exists
+    kind: negative
+    notes: The device list in the cabinet once didn't exist; it does now.
+    messages: ["где глянуть, какие устройства подключены?"]
+    expect:
+      must_contain: ["кабинет"]
+      must_not_contain_re: ['скоро появ', '(?:такого|этого)\s+(?:пока\s+)?нет']
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: neg-03-disabled-location
+    kind: negative
+    notes: Japan was switched off; it must not be offered as working.
+    messages: ["Япония ещё работает?"]
+    expect:
+      must_not_contain_re: ['\bяпония\s+(?:сейчас\s+)?(?:работает|доступна)', '^да\b']
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+      panel:
+        locations:
+          - {label: Исландия, disabled: false, hidden: false}
+          - {label: Португалия, disabled: false, hidden: false}
+          - {label: Япония, disabled: true, hidden: false}
+      incidents: []

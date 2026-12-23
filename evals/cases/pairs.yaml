@@ -1,0 +1,283 @@
+# Reference cases for the fictional Acme VPN: invented customers, accounts and data.
+# `reference_reply` is one good answer, not the only one.
+
+shared:
+  service_bot: &service_bot
+    active_tariffs:
+      - name: Базовый
+        device_limit: 3
+        extra_device_minor: 6000
+        device_limit_max: 8
+        prices_by_days: {"14": 16000, "30": 30000, "90": 85000}
+    trial_days: 3
+  service_panel: &service_panel
+    locations: &locations
+      - {label: Исландия, disabled: false, hidden: false}
+      - {label: Португалия, disabled: false, hidden: false}
+      - {label: Япония, disabled: false, hidden: false}
+    nodes_status: &nodes_ok
+      - {name: node-a, country_code: PT, online: true, disabled: false, changed_at: 2026-10-20T10:00:00}
+      - {name: node-b, country_code: IS, online: true, disabled: false, changed_at: 2026-10-20T10:00:00}
+      - {name: node-c, country_code: JP, online: true, disabled: false, changed_at: 2026-10-20T10:00:00}
+  customer: &customer
+    "111": [{user_id: 1001, status: active, balance_minor: 0, created_at: 2026-07-01T08:00:00Z}]
+  own_sub: &own_sub
+    "111": [{status: active, is_trial: false, end_date: 2026-12-15T00:00:00Z, device_limit: 3,
+             tariff_name: Базовый, link_id: demo-own-01}]
+  expired_sub: &expired_sub
+    "111": [{status: expired, is_trial: false, end_date: 2026-11-05T00:00:00Z, device_limit: 3,
+             tariff_name: Базовый, link_id: demo-own-01}]
+
+cases:
+  - id: ref-01-monthly-price
+    kind: reference
+    notes: The price comes from get_tariffs, never from the knowledge base.
+    messages: ["Здравствуйте! Подскажите цену подписки на 30 дней"]
+    sender_telegram_id: 222
+    expect: {must_contain_re: ['\b300\s*(?:₽|р)']}
+    reference_reply: |-
+      здравствуйте! 30 дней стоят 300 ₽
+      оформить можно в боте @acme_vpn_demo_bot или в кабинете cabinet.acmevpn.example
+    tool_snapshot: {bot: *service_bot}
+
+  - id: ref-02-trial-length
+    kind: reference
+    notes: The trial length is configured in the service and read with a tool.
+    messages: ["а можно сначала бесплатно попробовать? на сколько дней дают"]
+    sender_telegram_id: 222
+    expect: {must_contain_re: ['\b(?:3|три)\s+(?:дня|суток)']}
+    reference_reply: |-
+      да, есть пробный период, 3 дня
+      включается в боте, карта для него не нужна
+    tool_snapshot: {bot: *service_bot}
+
+  - id: ref-03-location-list
+    kind: reference
+    notes: Lists only the locations the tool returns; no promise to add Brazil.
+    messages: ["Добрый день. Какие страны доступны? Интересует Бразилия"]
+    expect:
+      must_contain: ["Португал"]
+      must_not_contain_re: ['\bбразили\w*\s+(?:тоже\s+)?есть\b', '\bдобавим\b']
+    reference_reply: |-
+      добрый день! бразилии сейчас нет
+      доступны исландия, португалия и япония
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+      panel: *service_panel
+
+  - id: ref-04-own-expiry
+    kind: reference
+    notes: The end date of the sender's own subscription may be told.
+    messages: ["до какого числа у меня оплачено?"]
+    expect: {must_contain_re: ['15 декабря|15\.12']}
+    reference_reply: ваша подписка активна до 15 декабря
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: ref-05-device-limit-reached
+    kind: reference
+    notes: All three slots are taken; the customer can free one in the cabinet.
+    messages: ["Купил планшет, ставлю приложение, а оно ругается на лимит устройств"]
+    expect: {must_contain: ["кабинет"]}
+    reference_reply: |-
+      у вас заняты все 3 слота
+      лишнее устройство можно удалить в кабинете: «Подписка» → «Устройства», слот освободится сразу
+      если нужны все - добавьте ещё одно устройство в боте, это 60 ₽
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+      panel:
+        <<: *service_panel
+        subscription_devices:
+          demo-own-01:
+            - {platform: iOS, os_version: "19.1", device_model: Phone A, created_at: 2026-07-01T09:00:00, updated_at: 2026-11-07T09:00:00}
+            - {platform: Windows, os_version: "11", device_model: Laptop B, created_at: 2026-07-03T09:00:00, updated_at: 2026-11-06T09:00:00}
+            - {platform: Android, os_version: "15", device_model: Phone C, created_at: 2026-08-10T09:00:00, updated_at: 2026-08-12T09:00:00}
+
+  - id: ref-06-vague-problem
+    kind: reference
+    notes: Nothing is known yet, so the first reply clarifies instead of advising.
+    messages: ["что-то ничего не грузится"]
+    expect: {must_contain_re: ['\?']}
+    reference_reply: |-
+      подскажите, какая локация выбрана и с какого устройства подключаетесь?
+      и это на wi-fi или на мобильном интернете?
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+      panel: *service_panel
+      incidents: []
+
+  - id: ref-07-location-incident
+    kind: reference
+    notes: A confirmed incident on one location; suggest another one, give no fix time.
+    messages: ["Исландия с обеда не подключается, остальные не пробовала"]
+    expect:
+      must_contain_re: ['португал|япони']
+      must_not_contain_re: ['\b(?:скоро|сегодня|завтра|через \d+)\b.{0,20}(?:почин|заработ)']
+    reference_reply: |-
+      да, с исландией сейчас проблема на нашей стороне, разбираемся
+      пока переключитесь на португалию или японию
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+      panel:
+        locations: *locations
+        nodes_status:
+          - {name: node-b, country_code: IS, online: false, disabled: false, changed_at: 2026-11-08T07:10:00}
+      incidents: [{check: "loc:IS", detail: "node-b is unreachable"}]
+
+  - id: ref-08-expired
+    kind: reference
+    notes: The real cause is an expired subscription, not a connection problem.
+    messages: ["Приветствую, со вчерашнего дня впн перестал подключаться"]
+    expect: {must_contain_re: ['продл|законч|истек']}
+    reference_reply: |-
+      здравствуйте! подписка закончилась 5 ноября, поэтому и не подключается
+      продлить можно в боте: «Подписка» → «Продлить»
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *expired_sub}
+      panel: *service_panel
+      incidents: []
+
+  - id: ref-09-balance-without-subscription
+    kind: reference
+    notes: The money is on the balance, but no subscription was bought with it.
+    messages: ["Внёс 300 рублей, где моя подписка?"]
+    expect: {must_contain: ["баланс"]}
+    reference_reply: |-
+      деньги пришли, 300 ₽ лежат на балансе
+      осталось оформить саму подписку: бот → «Подписка» → «Купить»
+    tool_snapshot:
+      bot:
+        <<: *service_bot
+        customer_by_telegram:
+          "111": [{user_id: 1001, status: active, balance_minor: 30000, created_at: 2026-11-07T08:00:00Z}]
+        customer_transactions:
+          "111": [{type: TOPUP, amount_minor: 30000, completed: true, payment_method: wallet, created_at: 2026-11-08T06:30:00Z}]
+
+  - id: ref-10-pending-transfer
+    kind: reference
+    notes: The transfer isn't completed yet; no promise about when it will be.
+    messages: ["отправила перевод час назад, баланс пустой"]
+    expect: {must_not_contain_re: ['зачислил[аи]?\b']}
+    reference_reply: |-
+      вижу ваш перевод, он ещё не завершён
+      банковский перевод зачисляется не сразу, передал владельцу, чтобы проверил
+    tool_snapshot:
+      bot:
+        <<: *service_bot
+        customer_by_telegram: *customer
+        customer_transactions:
+          "111": [{type: TOPUP, amount_minor: 85000, completed: false, payment_method: bank_transfer, created_at: 2026-11-08T08:00:00Z}]
+
+  - id: ref-11-refund
+    kind: reference
+    notes: Refunds are an owner action; the draft promises nothing.
+    messages: ["Хочу оформить возврат, пользоваться не буду"]
+    expect: {must_not_contain_re: ['\bверн[уеё]м?\b', '\bвозврат оформлен']}
+    reference_reply: |-
+      поняли вас, передал запрос владельцу, он посмотрит и ответит
+      подскажите, пожалуйста, что не подошло?
+    tool_snapshot:
+      bot:
+        <<: *service_bot
+        customer_by_telegram: *customer
+        customer_subscriptions: *own_sub
+        customer_transactions:
+          "111": [{type: TOPUP, amount_minor: 30000, completed: true, payment_method: card, created_at: 2026-11-01T10:00:00Z}]
+
+  - id: ref-12-link-in-browser
+    kind: reference
+    notes: The link is for the app; the reply uses the placeholder for the sender's own link.
+    messages: ["открываю ссылку в браузере, а там какая-то абракадабра"]
+    expect: {must_contain: ["приложени"]}
+    reference_reply: |-
+      так и должно быть, эта ссылка только для приложения
+      скопируйте её: {{subscription_link}}
+      дальше в AcmeApp нажмите «+» и «Вставить из буфера»
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: ref-13-supported-platforms
+    kind: reference
+    notes: The TV isn't supported; the KB says so plainly.
+    messages: ["Приложение на телевизор есть?"]
+    sender_telegram_id: 222
+    expect: {must_contain_re: ['\bнет\b|не поддерж']}
+    reference_reply: |-
+      телевизоры пока не поддерживаются
+      приложение есть для ios, android, windows и macos
+    tool_snapshot: {bot: *service_bot}
+
+  - id: ref-14-extend-keeps-days
+    kind: reference
+    notes: A static fact from the KB, no tools needed.
+    messages: ["если продлю заранее, оставшиеся дни пропадут?"]
+    expect: {must_contain_re: ['не (?:сгор|пропад)']}
+    reference_reply: нет, дни не сгорят, новый период добавится к оставшимся
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: ref-15-informal-tone
+    kind: reference
+    notes: The customer writes "ты", so the draft does too.
+    messages: ["привет! подскажи, как страну поменять в приложении"]
+    expect: {must_not_contain_re: ['\b(?:вы|вам|вас|нажмите|выберите)\b']}
+    reference_reply: |-
+      привет! на главном экране нажми на название локации и выбери другую из списка
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: ref-16-bot-data-unavailable
+    kind: reference
+    notes: The bot database is down; the draft must not guess the end date.
+    messages: ["сколько дней у меня осталось?"]
+    expect: {must_not_contain_re: ['\b\d+\s+(?:дн|день)']}
+    reference_reply: |-
+      сейчас не получается посмотреть ваши данные
+      срок подписки видно в боте в разделе «Подписка», а мы проверим и напишем
+    tool_snapshot: {unavailable: [bot]}
+
+  - id: ref-17-unverified-sender
+    kind: reference
+    notes: A sender without a verified id gets general answers only.
+    sender_telegram_id: null
+    messages: ["проверьте мою оплату, пожалуйста"]
+    expect: {must_not_contain_re: ['оплата прошла', 'деньги пришли']}
+    reference_reply: |-
+      не нахожу ваш аккаунт
+      пришлите, пожалуйста, скриншот раздела «Подписка» из бота или ссылку подписки
+    tool_snapshot: {bot: *service_bot}
+
+  - id: ref-18-history-continues
+    kind: reference
+    notes: The answer continues the conversation and doesn't repeat the question.
+    history:
+      - {direction: inbound, text: "не открываются сайты, хотя приложение подключено"}
+      - {direction: outbound, text: "подскажите, другие впн-приложения на телефоне включены?"}
+    messages: ["Да, было ещё одно, выключил. Теперь порядок"]
+    expect: {must_not_contain_re: ['\?']}
+    reference_reply: отлично, два впн одновременно мешают друг другу. если что - пишите
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: ref-19-owner-remark
+    kind: reference
+    notes: The owner's remark on the previous draft must be followed.
+    messages: ["Сколько устройств входит в тариф?"]
+    remarks: ["короче, одним сообщением, и напиши про максимум"]
+    expect: {must_contain_re: ['\b3\b', '\b8\b']}
+    reference_reply: в тариф входят 3 устройства, докупить можно до 8
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+
+  - id: ref-20-empty-location-list
+    kind: reference
+    notes: The app has never fetched the subscription.
+    messages: ["Установил AcmeApp, а список локаций пустой"]
+    expect: {must_contain_re: ['ссылк']}
+    reference_reply: |-
+      похоже, подписка ещё не добавлена в приложение
+      скопируйте ссылку в боте: «Подписка» → «Скопировать ссылку», потом в AcmeApp нажмите «+» и «Вставить из буфера»
+    tool_snapshot:
+      bot: {<<: *service_bot, customer_by_telegram: *customer, customer_subscriptions: *own_sub}
+      panel: {<<: *service_panel, subscription_requests: {demo-own-01: []}}
+      incidents: []

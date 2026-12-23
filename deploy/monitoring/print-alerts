@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Forced-command target for the support assistant's SSH key.
+
+Prints the monitoring checks that are currently alerted, as a JSON list of
+{"check", "detail"}. Takes no input: argv, stdin and SSH_ORIGINAL_COMMAND are ignored.
+ALERTER_STATE overrides the state path, for tests only: sshd passes client env only
+via AcceptEnv / PermitUserEnvironment, and the default config doesn't.
+"""
+
+import json
+import os
+import sys
+
+STATE_PATH = "/var/lib/monitoring/alerts.json"
+
+
+def fail(message):
+    print(f"print-alerts: {message}", file=sys.stderr)
+    return 1
+
+
+def main():
+    path = os.environ.get("ALERTER_STATE", STATE_PATH)
+    try:
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError) as e:
+        return fail(f"cannot read {path}: {e}")
+    if not isinstance(state, dict):
+        return fail(f"unexpected state format in {path}")
+    checks = state.get("probes") or {}
+    if not isinstance(checks, dict):
+        return fail(f"unexpected probes format in {path}")
+    alerted = []
+    for name, entry in checks.items():
+        if isinstance(entry, dict) and entry.get("firing") is True:
+            detail = entry.get("message")
+            alerted.append({"check": str(name), "detail": "" if detail is None else str(detail)})
+    json.dump(alerted, sys.stdout)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
